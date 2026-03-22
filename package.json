@@ -1,0 +1,69 @@
+{
+  "name": "code-line-counter",
+  "displayName": "Code Line Counter",
+  "description": "统计项目代码行数并在状态栏显示",
+  "version": "1.0.0",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Code Line Counter",
+      "properties": {
+        "codeLineCounter.excludeDirectories": {
+          "type": "array",
+          "default": ["node_modules", ".git", "dist", "build", "out", ".vscode", ".idea", ".vs"],
+          "description": "要排除的目录名称列表"
+        },
+        "codeLineCounter.excludeFiles": {
+          "type": "array",
+          "default": [".DS_Store", "*.lock", "*.log", ".env.local", ".env.*.local"],
+          "description": "要排除的文件名模式（支持 glob）"
+        },
+        "codeLineCounter.useGitignore": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否自动排除 .gitignore 中的文件"
+        },
+        "codeLineCounter.debounceDelay": {
+          "type": "number",
+          "default": 500,
+          "description": "文件变更后防抖延迟时间（毫秒）"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "codeLineCounter.showDetails",
+        "title": "Code Line Counter: 显示统计详情"
+      },
+      {
+        "command": "codeLineCounter.refresh",
+        "title": "Code Line Counter: 刷新统计"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "ignore": "^5.3.0"
+  }
+}

@@ -1,0 +1,163 @@
+import * as vscode from 'vscode';
+import { getConfig, onConfigChanged } from './config';
+import { countCodeLines, debounce } from './counter';
+import { initStatusBar, updateStatusBar, showLoading, getCurrentResult } from './statusBar';
+import { showDetailPanel, showNoWorkspaceMessage } from './detailPanel';
+import { initGitignoreParser } from './gitignoreParser';
+
+// 全局变量
+let disposables: vscode.Disposable[] = [];
+let isCounting = false;
+
+/**
+ * 执行统计并更新状态栏
+ */
+async function performCount(): Promise<void> {
+    if (isCounting) {
+        return;
+    }
+
+    isCounting = true;
+    showLoading();
+
+    try {
+        const result = await countCodeLines();
+        updateStatusBar(result);
+    } catch (error) {
+        console.error('Code Line Counter: 统计失败', error);
+        updateStatusBar(null);
+    } finally {
+        isCounting = false;
+    }
+}
+
+/**
+ * 执行强制刷新统计
+ */
+async function performRefresh(): Promise<void> {
+    if (isCounting) {
+        return;
+    }
+
+    isCounting = true;
+    showLoading();
+
+    try {
+        const result = await countCodeLines(true);
+        updateStatusBar(result);
+        vscode.window.showInformationMessage('Code Line Counter: 统计已刷新');
+    } catch (error) {
+        console.error('Code Line Counter: 刷新失败', error);
+        updateStatusBar(null);
+    } finally {
+        isCounting = false;
+    }
+}
+
+/**
+ * 显示详情面板
+ */
+function showDetails(): void {
+    const result = getCurrentResult();
+    if (result) {
+        showDetailPanel(result);
+    } else {
+        showNoWorkspaceMessage();
+    }
+}
+
+/**
+ * 创建防抖后的统计函数
+ */
+function createDebouncedCount(): (...args: unknown[]) => void {
+    const config = getConfig();
+    return debounce(performCount, config.debounceDelay);
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+    console.log('Code Line Counter: 扩展已激活');
+
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+
+    // 如果有工作区，初始化 gitignore 解析器
+    if (workspaceFolders && workspaceFolders.length > 0) {
+        initGitignoreParser(workspaceFolders[0].uri.fsPath);
+    }
+
+    // 初始化状态栏
+    const statusBarDisposable = initStatusBar();
+    disposables.push(statusBarDisposable);
+
+    // 注册命令：显示详情
+    const showDetailsDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.showDetails',
+        showDetails
+    );
+    disposables.push(showDetailsDisposable);
+    context.subscriptions.push(showDetailsDisposable);
+
+    // 注册命令：刷新统计
+    const refreshDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.refresh',
+        performRefresh
+    );
+    disposables.push(refreshDisposable);
+    context.subscriptions.push(refreshDisposable);
+
+    // 创建防抖统计函数
+    let debouncedCount = createDebouncedCount();
+
+    // 监听配置变更
+    const configChangeDisposable = onConfigChanged(() => {
+        console.log('Code Line Counter: 配置已变更');
+        // 重新创建防抖函数（可能延迟时间变了）
+        debouncedCount = createDebouncedCount();
+        // 重新统计
+        performCount();
+    });
+    disposables.push(configChangeDisposable);
+    context.subscriptions.push(configChangeDisposable);
+
+    // 监听文件系统变更
+    const fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
+    const onDidChangeDisposable = fileWatcher.onDidChange(() => {
+        debouncedCount();
+    });
+    const onDidCreateDisposable = fileWatcher.onDidCreate(() => {
+        debouncedCount();
+    });
+    const onDidDeleteDisposable = fileWatcher.onDidDelete(() => {
+        debouncedCount();
+    });
+
+    disposables.push(fileWatcher, onDidChangeDisposable, onDidCreateDisposable, onDidDeleteDisposable);
+    context.subscriptions.push(fileWatcher, onDidChangeDisposable, onDidCreateDisposable, onDidDeleteDisposable);
+
+    // 监听工作区变更
+    const workspaceChangeDisposable = vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+        console.log('Code Line Counter: 工作区已变更', event);
+        if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+            initGitignoreParser(vscode.workspace.workspaceFolders[0].uri.fsPath);
+            performCount();
+        } else {
+            updateStatusBar(null);
+        }
+    });
+    disposables.push(workspaceChangeDisposable);
+    context.subscriptions.push(workspaceChangeDisposable);
+
+    // 初始统计
+    performCount();
+
+    console.log('Code Line Counter: 初始化完成');
+}
+
+export function deactivate(): void {
+    console.log('Code Line Counter: 扩展已停用');
+
+    // 清理所有订阅
+    for (const disposable of disposables) {
+        disposable.dispose();
+    }
+    disposables = [];
+}
