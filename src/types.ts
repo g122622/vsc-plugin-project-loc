@@ -1,4 +1,18 @@
-import * as vscode from 'vscode';
+/**
+ * 目录树节点
+ */
+export interface DirTreeNode {
+    /** 目录名 */
+    name: string;
+    /** 完整相对路径 */
+    path: string;
+    /** 代码行数 */
+    lines: number;
+    /** 文件数 */
+    fileCount: number;
+    /** 子目录 */
+    children: Map<string, DirTreeNode>;
+}
 
 /**
  * 统计结果
@@ -8,8 +22,8 @@ export interface CountResult {
     totalLines: number;
     /** 总文件数 */
     totalFiles: number;
-    /** 按目录/包分布 */
-    byDirectory: Map<string, number>;
+    /** 目录树根节点 */
+    directoryTree: DirTreeNode;
     /** 按扩展名分布 */
     byExtension: Map<string, number>;
     /** 统计时间戳 */
@@ -36,14 +50,4 @@ export interface ExtensionConfig {
 export enum DetailViewType {
     ByDirectory = 'byDirectory',
     ByExtension = 'byExtension'
-}
-
-/**
- * QuickPick 项
- */
-export interface StatQuickPickItem extends vscode.QuickPickItem {
-    /** 所属视图类型 */
-    viewType: DetailViewType;
-    /** 统计值 */
-    value: number;
 }

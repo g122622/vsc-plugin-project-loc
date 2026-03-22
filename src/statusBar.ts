@@ -10,7 +10,7 @@ let currentResult: CountResult | null = null;
  */
 export function initStatusBar(): vscode.Disposable {
     statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-    statusBarItem.command = 'codeLineCounter.showDetails';
+    statusBarItem.command = 'codeLineCounter.focusView';
     statusBarItem.tooltip = '代码行数统计（点击查看详情）';
     statusBarItem.text = '$(loading~spin) 统计中...';
     statusBarItem.show();

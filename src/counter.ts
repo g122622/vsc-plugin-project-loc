@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as util from 'util';
-import { CountResult, ExtensionConfig } from './types';
+import { CountResult, ExtensionConfig, DirTreeNode } from './types';
 import { shouldIgnoreByGitignore, initGitignoreParser, reloadGitignore } from './gitignoreParser';
 import { getConfig } from './config';
 
@@ -16,6 +16,19 @@ const closeFile = util.promisify(fs.close);
  */
 function toPosix(p: string): string {
     return p.split(path.sep).join('/');
+}
+
+/**
+ * 创建空的目录树节点
+ */
+function createDirNode(name: string, path: string): DirTreeNode {
+    return {
+        name,
+        path,
+        lines: 0,
+        fileCount: 0,
+        children: new Map()
+    };
 }
 
 /**
@@ -146,21 +159,32 @@ function shouldExclude(
 }
 
 /**
- * 获取包/目录键名
- * 类似需求文档中的 getPackageKey 逻辑
+ * 将文件路径添加到目录树中
  */
-function getPackageKey(relPath: string): string {
-    const parts = relPath.split('/');
-    if (parts.length === 1) {
-        return 'root';
+function addToTree(root: DirTreeNode, relativePath: string, lines: number): void {
+    const parts = relativePath.split('/');
+
+    // 从根节点开始，逐级创建或获取子节点
+    let currentNode = root;
+
+    // 遍历所有目录部分（不包括文件名）
+    for (let i = 0; i < parts.length - 1; i++) {
+        const dirName = parts[i];
+        if (!dirName) continue;
+
+        if (!currentNode.children.has(dirName)) {
+            const childPath = parts.slice(0, i + 1).join('/');
+            currentNode.children.set(dirName, createDirNode(dirName, childPath));
+        }
+
+        const childNode = currentNode.children.get(dirName)!;
+        // 向上累加行数到所有父目录
+        childNode.lines += lines;
+        currentNode = childNode;
     }
-    if (parts[0] === 'applications' && parts[1]) {
-        return `applications/${parts[1]}`;
-    }
-    if (parts[0]) {
-        return parts[0];
-    }
-    return 'root';
+
+    // 根节点也累加
+    root.lines += lines;
 }
 
 /**
@@ -170,7 +194,8 @@ async function walk(
     dir: string,
     rootDir: string,
     config: ExtensionConfig,
-    result: CountResult
+    result: CountResult,
+    treeRoot: DirTreeNode
 ): Promise<void> {
     let entries: fs.Dirent[];
     try {
@@ -197,7 +222,7 @@ async function walk(
             if (config.useGitignore && shouldIgnoreByGitignore(relativePath + '/')) {
                 continue;
             }
-            await walk(fullPath, rootDir, config, result);
+            await walk(fullPath, rootDir, config, result, treeRoot);
             continue;
         }
 
@@ -229,9 +254,8 @@ async function walk(
         result.totalLines += lines;
         result.totalFiles += 1;
 
-        // 按目录统计
-        const pkgKey = getPackageKey(relativePath);
-        result.byDirectory.set(pkgKey, (result.byDirectory.get(pkgKey) || 0) + lines);
+        // 添加到目录树
+        addToTree(treeRoot, relativePath, lines);
 
         // 按扩展名统计
         const ext = path.extname(entry.name) || '<no-ext>';
@@ -259,15 +283,18 @@ export async function countCodeLines(forceRefresh: boolean = false): Promise<Cou
         reloadGitignore();
     }
 
+    // 创建目录树根节点
+    const treeRoot: DirTreeNode = createDirNode('(root)', '');
+
     const result: CountResult = {
         totalLines: 0,
         totalFiles: 0,
-        byDirectory: new Map(),
+        directoryTree: treeRoot,
         byExtension: new Map(),
         timestamp: Date.now()
     };
 
-    await walk(rootDir, rootDir, config, result);
+    await walk(rootDir, rootDir, config, result, treeRoot);
 
     return result;
 }

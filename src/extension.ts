@@ -1,16 +1,19 @@
 import * as vscode from 'vscode';
 import { getConfig, onConfigChanged } from './config';
 import { countCodeLines, debounce } from './counter';
-import { initStatusBar, updateStatusBar, showLoading, getCurrentResult } from './statusBar';
-import { showDetailPanel, showNoWorkspaceMessage } from './detailPanel';
+import { initStatusBar, updateStatusBar, showLoading } from './statusBar';
 import { initGitignoreParser } from './gitignoreParser';
+import { StatsTreeDataProvider, createTreeView } from './treeDataProvider';
+import { DetailViewType, CountResult } from './types';
 
 // 全局变量
 let disposables: vscode.Disposable[] = [];
 let isCounting = false;
+let treeDataProvider: StatsTreeDataProvider | null = null;
+let currentResult: CountResult | null = null;
 
 /**
- * 执行统计并更新状态栏
+ * 执行统计并更新状态栏和树视图
  */
 async function performCount(): Promise<void> {
     if (isCounting) {
@@ -22,10 +25,20 @@ async function performCount(): Promise<void> {
 
     try {
         const result = await countCodeLines();
+        currentResult = result;
         updateStatusBar(result);
+
+        // 更新树视图
+        if (treeDataProvider) {
+            treeDataProvider.refresh(result);
+        }
     } catch (error) {
         console.error('Code Line Counter: 统计失败', error);
+        currentResult = null;
         updateStatusBar(null);
+        if (treeDataProvider) {
+            treeDataProvider.refresh(null);
+        }
     } finally {
         isCounting = false;
     }
@@ -44,26 +57,52 @@ async function performRefresh(): Promise<void> {
 
     try {
         const result = await countCodeLines(true);
+        currentResult = result;
         updateStatusBar(result);
+
+        // 更新树视图
+        if (treeDataProvider) {
+            treeDataProvider.refresh(result);
+        }
+
         vscode.window.showInformationMessage('Code Line Counter: 统计已刷新');
     } catch (error) {
         console.error('Code Line Counter: 刷新失败', error);
+        currentResult = null;
         updateStatusBar(null);
+        if (treeDataProvider) {
+            treeDataProvider.refresh(null);
+        }
     } finally {
         isCounting = false;
     }
 }
 
 /**
- * 显示详情面板
+ * 切换到目录视图
  */
-function showDetails(): void {
-    const result = getCurrentResult();
-    if (result) {
-        showDetailPanel(result);
-    } else {
-        showNoWorkspaceMessage();
+function switchToDirectoryView(): void {
+    if (treeDataProvider) {
+        treeDataProvider.setViewType(DetailViewType.ByDirectory);
+        vscode.window.showInformationMessage('Code Line Counter: 已切换到目录视图');
     }
+}
+
+/**
+ * 切换到扩展名视图
+ */
+function switchToExtensionView(): void {
+    if (treeDataProvider) {
+        treeDataProvider.setViewType(DetailViewType.ByExtension);
+        vscode.window.showInformationMessage('Code Line Counter: 已切换到扩展名视图');
+    }
+}
+
+/**
+ * 聚焦到统计视图
+ */
+function focusView(): void {
+    vscode.commands.executeCommand('codeLineCounterStats.focus');
 }
 
 /**
@@ -88,13 +127,9 @@ export function activate(context: vscode.ExtensionContext): void {
     const statusBarDisposable = initStatusBar();
     disposables.push(statusBarDisposable);
 
-    // 注册命令：显示详情
-    const showDetailsDisposable = vscode.commands.registerCommand(
-        'codeLineCounter.showDetails',
-        showDetails
-    );
-    disposables.push(showDetailsDisposable);
-    context.subscriptions.push(showDetailsDisposable);
+    // 初始化树视图数据提供者
+    treeDataProvider = new StatsTreeDataProvider();
+    createTreeView(context, treeDataProvider);
 
     // 注册命令：刷新统计
     const refreshDisposable = vscode.commands.registerCommand(
@@ -103,6 +138,30 @@ export function activate(context: vscode.ExtensionContext): void {
     );
     disposables.push(refreshDisposable);
     context.subscriptions.push(refreshDisposable);
+
+    // 注册命令：聚焦视图
+    const focusViewDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.focusView',
+        focusView
+    );
+    disposables.push(focusViewDisposable);
+    context.subscriptions.push(focusViewDisposable);
+
+    // 注册命令：切换到目录视图
+    const switchToDirDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.switchToDirectory',
+        switchToDirectoryView
+    );
+    disposables.push(switchToDirDisposable);
+    context.subscriptions.push(switchToDirDisposable);
+
+    // 注册命令：切换到扩展名视图
+    const switchToExtDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.switchToExtension',
+        switchToExtensionView
+    );
+    disposables.push(switchToExtDisposable);
+    context.subscriptions.push(switchToExtDisposable);
 
     // 创建防抖统计函数
     let debouncedCount = createDebouncedCount();
@@ -140,7 +199,11 @@ export function activate(context: vscode.ExtensionContext): void {
             initGitignoreParser(vscode.workspace.workspaceFolders[0].uri.fsPath);
             performCount();
         } else {
+            currentResult = null;
             updateStatusBar(null);
+            if (treeDataProvider) {
+                treeDataProvider.refresh(null);
+            }
         }
     });
     disposables.push(workspaceChangeDisposable);

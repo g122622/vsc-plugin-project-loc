@@ -41,16 +41,63 @@
         }
       }
     },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeLineCounter",
+          "title": "Code Line Counter",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeLineCounter": [
+        {
+          "id": "codeLineCounterStats",
+          "name": "统计详情"
+        }
+      ]
+    },
     "commands": [
       {
-        "command": "codeLineCounter.showDetails",
-        "title": "Code Line Counter: 显示统计详情"
+        "command": "codeLineCounter.focusView",
+        "title": "Code Line Counter: 聚焦统计视图"
       },
       {
         "command": "codeLineCounter.refresh",
-        "title": "Code Line Counter: 刷新统计"
+        "title": "Code Line Counter: 刷新统计",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codeLineCounter.switchToDirectory",
+        "title": "Code Line Counter: 切换到目录视图",
+        "icon": "$(folder)"
+      },
+      {
+        "command": "codeLineCounter.switchToExtension",
+        "title": "Code Line Counter: 切换到扩展名视图",
+        "icon": "$(file)"
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "codeLineCounter.refresh",
+          "when": "view == codeLineCounterStats",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codeLineCounter.switchToDirectory",
+          "when": "view == codeLineCounterStats",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codeLineCounter.switchToExtension",
+          "when": "view == codeLineCounterStats",
+          "group": "navigation@3"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
