@@ -28,6 +28,7 @@ export function getConfig(): ExtensionConfig {
             '.env.*.local'
         ]),
         useGitignore: config.get<boolean>('useGitignore', true),
+        excludeSubmodules: config.get<boolean>('excludeSubmodules', true),
         debounceDelay: config.get<number>('debounceDelay', 500)
     };
 }

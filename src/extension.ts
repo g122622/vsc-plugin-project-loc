@@ -1,8 +1,9 @@
 import * as vscode from 'vscode';
 import { getConfig, onConfigChanged } from './config';
-import { countCodeLines, debounce } from './counter';
+import { countCodeLines, debounce, shouldIgnoreFsChange } from './counter';
 import { initStatusBar, updateStatusBar, showLoading } from './statusBar';
 import { initGitignoreParser } from './gitignoreParser';
+import { initSubmoduleDetector } from './submoduleDetector';
 import { StatsTreeDataProvider, createTreeView } from './treeDataProvider';
 import { DetailViewType, CountResult } from './types';
 
@@ -118,9 +119,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const workspaceFolders = vscode.workspace.workspaceFolders;
 
-    // 如果有工作区，初始化 gitignore 解析器
+    // 如果有工作区，初始化 gitignore 与子模块解析器
     if (workspaceFolders && workspaceFolders.length > 0) {
         initGitignoreParser(workspaceFolders[0].uri.fsPath);
+        initSubmoduleDetector(workspaceFolders[0].uri.fsPath);
     }
 
     // 初始化状态栏
@@ -179,15 +181,18 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // 监听文件系统变更
     const fileWatcher = vscode.workspace.createFileSystemWatcher('**/*');
-    const onDidChangeDisposable = fileWatcher.onDidChange(() => {
+
+    // 被排除的目录/文件（含 gitignore 与 git submodule）变更时不触发重新统计
+    const onFsEvent = (uri: vscode.Uri): void => {
+        if (shouldIgnoreFsChange(uri.fsPath)) {
+            return;
+        }
         debouncedCount();
-    });
-    const onDidCreateDisposable = fileWatcher.onDidCreate(() => {
-        debouncedCount();
-    });
-    const onDidDeleteDisposable = fileWatcher.onDidDelete(() => {
-        debouncedCount();
-    });
+    };
+
+    const onDidChangeDisposable = fileWatcher.onDidChange(onFsEvent);
+    const onDidCreateDisposable = fileWatcher.onDidCreate(onFsEvent);
+    const onDidDeleteDisposable = fileWatcher.onDidDelete(onFsEvent);
 
     disposables.push(fileWatcher, onDidChangeDisposable, onDidCreateDisposable, onDidDeleteDisposable);
     context.subscriptions.push(fileWatcher, onDidChangeDisposable, onDidCreateDisposable, onDidDeleteDisposable);
@@ -197,6 +202,7 @@ export function activate(context: vscode.ExtensionContext): void {
         console.log('Code Line Counter: 工作区已变更', event);
         if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
             initGitignoreParser(vscode.workspace.workspaceFolders[0].uri.fsPath);
+            initSubmoduleDetector(vscode.workspace.workspaceFolders[0].uri.fsPath);
             performCount();
         } else {
             currentResult = null;

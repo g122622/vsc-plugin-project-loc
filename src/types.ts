@@ -40,6 +40,8 @@ export interface ExtensionConfig {
     excludeFiles: string[];
     /** 是否使用 gitignore */
     useGitignore: boolean;
+    /** 是否忽略 git submodule */
+    excludeSubmodules: boolean;
     /** 防抖延迟时间（毫秒） */
     debounceDelay: number;
 }

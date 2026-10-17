@@ -34,6 +34,11 @@
           "default": true,
           "description": "是否自动排除 .gitignore 中的文件"
         },
+        "codeLineCounter.excludeSubmodules": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否忽略 git submodule（子模块的代码不计入统计）"
+        },
         "codeLineCounter.debounceDelay": {
           "type": "number",
           "default": 500,

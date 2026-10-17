@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as util from 'util';
 import { CountResult, ExtensionConfig, DirTreeNode } from './types';
 import { shouldIgnoreByGitignore, initGitignoreParser, reloadGitignore } from './gitignoreParser';
+import { isSubmodulePath, initSubmoduleDetector } from './submoduleDetector';
 import { getConfig } from './config';
 
 const readdir = util.promisify(fs.readdir);
@@ -127,6 +128,11 @@ function shouldExclude(
     }
 
     // 特殊模式匹配
+    // git 元数据文件：worktree / 子模块根目录下的 .git 是指向 gitdir 的文件，不是源码
+    if (basename === '.git') {
+        return true;
+    }
+
     // .env.*.local
     if (/^\.env\..*\.local$/i.test(basename)) {
         return true;
@@ -159,6 +165,51 @@ function shouldExclude(
 }
 
 /**
+ * 判断工作区内的某个相对路径是否应被排除
+ *
+ * 与遍历 `walk` 的判定保持一致：任意一级祖先目录被排除、目录/文件名命中排除规则、
+ * 命中 gitignore、位于 git submodule 内，都算被排除。
+ * 该函数同时用于遍历统计和文件监听过滤。
+ */
+function isExcludedPath(
+    relativePath: string,
+    isDirectory: boolean,
+    config: ExtensionConfig
+): boolean {
+    const parts = relativePath.split('/').filter(part => part !== '');
+    if (parts.length === 0) {
+        return false;
+    }
+
+    // 任意一级祖先目录被排除，则整个路径都被排除
+    // （遍历时正是靠跳过这些目录实现的，这里显式判断以支持完整路径）
+    for (let i = 0; i < parts.length - 1; i++) {
+        if (config.excludeDirectories.includes(parts[i])) {
+            return true;
+        }
+    }
+
+    // 路径自身的排除规则（目录名 / 文件名 / 特殊模式）
+    if (shouldExclude(relativePath, isDirectory, config)) {
+        return true;
+    }
+
+    // git submodule
+    if (config.excludeSubmodules && isSubmodulePath(relativePath)) {
+        return true;
+    }
+
+    // gitignore：目录模式（如 `dist/`）只匹配带斜杠的形式，两种形式都要判断
+    if (config.useGitignore) {
+        if (shouldIgnoreByGitignore(relativePath) || shouldIgnoreByGitignore(relativePath + '/')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
  * 将文件路径添加到目录树中
  */
 function addToTree(root: DirTreeNode, relativePath: string, lines: number): void {
@@ -178,13 +229,15 @@ function addToTree(root: DirTreeNode, relativePath: string, lines: number): void
         }
 
         const childNode = currentNode.children.get(dirName)!;
-        // 向上累加行数到所有父目录
+        // 向上累加行数和文件数到所有父目录
         childNode.lines += lines;
+        childNode.fileCount += 1;
         currentNode = childNode;
     }
 
     // 根节点也累加
     root.lines += lines;
+    root.fileCount += 1;
 }
 
 /**
@@ -204,6 +257,14 @@ async function walk(
         return;
     }
 
+    // 子模块整体跳过（子模块工作区根下 .git 是文件）
+    // 工作区根目录本身不算子模块，因此需要排除
+    if (config.excludeSubmodules && path.resolve(dir) !== path.resolve(rootDir)) {
+        if (entries.some(entry => entry.name === '.git' && entry.isFile())) {
+            return;
+        }
+    }
+
     for (const entry of entries) {
         const fullPath = path.join(dir, entry.name);
         const relativePath = toPosix(path.relative(rootDir, fullPath));
@@ -214,12 +275,8 @@ async function walk(
         }
 
         if (entry.isDirectory()) {
-            // 检查是否应该排除此目录
-            if (shouldExclude(relativePath, true, config)) {
-                continue;
-            }
-            // 检查 gitignore
-            if (config.useGitignore && shouldIgnoreByGitignore(relativePath + '/')) {
+            // 排除目录 / gitignore / git submodule 统一判定
+            if (isExcludedPath(relativePath, true, config)) {
                 continue;
             }
             await walk(fullPath, rootDir, config, result, treeRoot);
@@ -230,13 +287,8 @@ async function walk(
             continue;
         }
 
-        // 检查文件排除规则
-        if (shouldExclude(relativePath, false, config)) {
-            continue;
-        }
-
-        // 检查 gitignore
-        if (config.useGitignore && shouldIgnoreByGitignore(relativePath)) {
+        // 排除文件 / gitignore / git submodule 统一判定
+        if (isExcludedPath(relativePath, false, config)) {
             continue;
         }
 
@@ -283,6 +335,10 @@ export async function countCodeLines(forceRefresh: boolean = false): Promise<Cou
         reloadGitignore();
     }
 
+    // 初始化或重新加载子模块列表
+    // 每次统计都重新解析 .gitmodules，避免首次统计时尚未初始化
+    initSubmoduleDetector(rootDir);
+
     // 创建目录树根节点
     const treeRoot: DirTreeNode = createDirNode('(root)', '');
 
@@ -297,6 +353,45 @@ export async function countCodeLines(forceRefresh: boolean = false): Promise<Cou
     await walk(rootDir, rootDir, config, result, treeRoot);
 
     return result;
+}
+
+/**
+ * 判断一次文件系统变更是否应当被忽略（用于文件监听，避免无谓的重新统计）
+ *
+ * 被排除目录（node_modules/.git/out 等）、被排除文件名、gitignore 命中的文件、
+ * git submodule 内的变更都不应触发重新扫描。
+ * @param fsPath 发生变更的绝对路径
+ */
+export function shouldIgnoreFsChange(fsPath: string): boolean {
+    const workspaceFolders = vscode.workspace.workspaceFolders;
+    if (!workspaceFolders || workspaceFolders.length === 0) {
+        return false;
+    }
+
+    const relativePath = toPosix(path.relative(workspaceFolders[0].uri.fsPath, fsPath));
+
+    // 工作区根目录本身、以及工作区之外的路径：不做过滤，交给统计逻辑处理
+    if (relativePath === '' || relativePath === '.' || relativePath.startsWith('../')) {
+        return false;
+    }
+
+    const config = getConfig();
+
+    // 判断变更目标是文件还是目录；路径可能已被删除，此时无法确定类型
+    let isDirectory = false;
+    let exists = true;
+    try {
+        isDirectory = fs.statSync(fsPath).isDirectory();
+    } catch {
+        exists = false;
+    }
+
+    if (!exists) {
+        // 无法确定类型时，目录与文件规则都套用一遍
+        return isExcludedPath(relativePath, true, config) || isExcludedPath(relativePath, false, config);
+    }
+
+    return isExcludedPath(relativePath, isDirectory, config);
 }
 
 /**
