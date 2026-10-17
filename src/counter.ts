@@ -5,6 +5,7 @@ import * as util from 'util';
 import { CountResult, ExtensionConfig, DirTreeNode } from './types';
 import { shouldIgnoreByGitignore, initGitignoreParser, reloadGitignore } from './gitignoreParser';
 import { isSubmodulePath, initSubmoduleDetector } from './submoduleDetector';
+import { shouldIgnoreByExcludePatterns } from './excludePatterns';
 import { getConfig } from './config';
 
 const readdir = util.promisify(fs.readdir);
@@ -199,11 +200,16 @@ function isExcludedPath(
         return true;
     }
 
-    // gitignore：目录模式（如 `dist/`）只匹配带斜杠的形式，两种形式都要判断
-    if (config.useGitignore) {
-        if (shouldIgnoreByGitignore(relativePath) || shouldIgnoreByGitignore(relativePath + '/')) {
-            return true;
-        }
+    // gitignore 与用户自定义排除模式
+    // 目录模式（如 `dist/`、`third_party/`）只匹配带斜杠的形式，因此目录要多试一次
+    const matchPaths = isDirectory ? [relativePath, relativePath + '/'] : [relativePath];
+
+    if (config.useGitignore && matchPaths.some(p => shouldIgnoreByGitignore(p))) {
+        return true;
+    }
+
+    if (matchPaths.some(p => shouldIgnoreByExcludePatterns(p, config.excludePatterns))) {
+        return true;
     }
 
     return false;

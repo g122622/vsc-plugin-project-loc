@@ -29,6 +29,7 @@ export function getConfig(): ExtensionConfig {
         ]),
         useGitignore: config.get<boolean>('useGitignore', true),
         excludeSubmodules: config.get<boolean>('excludeSubmodules', true),
+        excludePatterns: config.get<string[]>('excludePatterns', []),
         debounceDelay: config.get<number>('debounceDelay', 500)
     };
 }

@@ -38,6 +38,8 @@ export interface ExtensionConfig {
     excludeDirectories: string[];
     /** 要排除的文件名模式 */
     excludeFiles: string[];
+    /** 用户自定义排除模式（gitignore 风格 glob，匹配工作区相对路径） */
+    excludePatterns: string[];
     /** 是否使用 gitignore */
     useGitignore: boolean;
     /** 是否忽略 git submodule */

@@ -29,6 +29,11 @@
           "default": [".DS_Store", "*.lock", "*.log", ".env.local", ".env.*.local"],
           "description": "要排除的文件名模式（支持 glob）"
         },
+        "codeLineCounter.excludePatterns": {
+          "type": "array",
+          "default": [],
+          "markdownDescription": "自定义排除的文件/目录模式，写法与搜索面板的 `files to exclude` 一致（gitignore 风格的 glob，匹配相对路径）。例如 `third_party/`、`**/*.min.js`、`assets/*.bin`。可直接在「排除规则」视图中增删。"
+        },
         "codeLineCounter.useGitignore": {
           "type": "boolean",
           "default": true,
@@ -60,6 +65,10 @@
         {
           "id": "codeLineCounterStats",
           "name": "统计详情"
+        },
+        {
+          "id": "codeLineCounterExcludes",
+          "name": "排除规则"
         }
       ]
     },
@@ -82,6 +91,16 @@
         "command": "codeLineCounter.switchToExtension",
         "title": "Code Line Counter: 切换到扩展名视图",
         "icon": "$(file)"
+      },
+      {
+        "command": "codeLineCounter.addExcludePattern",
+        "title": "Code Line Counter: 添加排除规则",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codeLineCounter.removeExcludePattern",
+        "title": "Code Line Counter: 移除排除规则",
+        "icon": "$(remove)"
       }
     ],
     "menus": {
@@ -100,6 +119,18 @@
           "command": "codeLineCounter.switchToExtension",
           "when": "view == codeLineCounterStats",
           "group": "navigation@3"
+        },
+        {
+          "command": "codeLineCounter.addExcludePattern",
+          "when": "view == codeLineCounterExcludes",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "codeLineCounter.removeExcludePattern",
+          "when": "view == codeLineCounterExcludes && viewItem == excludePattern",
+          "group": "inline@1"
         }
       ]
     }

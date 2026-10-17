@@ -5,12 +5,14 @@ import { initStatusBar, updateStatusBar, showLoading } from './statusBar';
 import { initGitignoreParser } from './gitignoreParser';
 import { initSubmoduleDetector } from './submoduleDetector';
 import { StatsTreeDataProvider, createTreeView } from './treeDataProvider';
+import { ExcludePatternsTreeDataProvider, ExcludePatternItem, createExcludePatternsView } from './excludeTreeDataProvider';
 import { DetailViewType, CountResult } from './types';
 
 // 全局变量
 let disposables: vscode.Disposable[] = [];
 let isCounting = false;
 let treeDataProvider: StatsTreeDataProvider | null = null;
+let excludeProvider: ExcludePatternsTreeDataProvider | null = null;
 let currentResult: CountResult | null = null;
 
 /**
@@ -107,6 +109,88 @@ function focusView(): void {
 }
 
 /**
+ * 写入排除模式列表
+ *
+ * 有工作区时写入项目设置（.vscode/settings.json，可随 Git 共享），
+ * 否则退回用户全局设置。
+ */
+async function updateExcludePatterns(patterns: string[]): Promise<void> {
+    const target = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
+        ? vscode.ConfigurationTarget.Workspace
+        : vscode.ConfigurationTarget.Global;
+
+    await vscode.workspace
+        .getConfiguration('codeLineCounter')
+        .update('excludePatterns', patterns, target);
+}
+
+/**
+ * 添加一条排除规则（对齐搜索面板 files to exclude 的交互）
+ */
+async function addExcludePattern(): Promise<void> {
+    const existing = getConfig().excludePatterns;
+
+    const input = await vscode.window.showInputBox({
+        title: '添加排除规则',
+        prompt: 'gitignore 风格 glob，匹配工作区相对路径',
+        placeHolder: '例如 third_party/ 或 **/*.min.js',
+        ignoreFocusOut: true,
+        validateInput: (value: string) => {
+            const trimmed = value.trim();
+            if (trimmed === '') {
+                return '排除规则不能为空';
+            }
+            if (existing.includes(trimmed)) {
+                return '该排除规则已存在';
+            }
+            return undefined;
+        }
+    });
+
+    if (input === undefined) {
+        return;
+    }
+
+    const pattern = input.trim();
+    if (pattern === '' || existing.includes(pattern)) {
+        return;
+    }
+
+    // 配置变更会触发重新统计，无需手动刷新
+    await updateExcludePatterns([...existing, pattern]);
+}
+
+/**
+ * 移除一条排除规则
+ *
+ * 从视图的悬浮按钮调用时会传入对应的节点；
+ * 从命令面板直接调用时没有参数，此时用 QuickPick 让用户选择。
+ */
+async function removeExcludePattern(item?: ExcludePatternItem | string): Promise<void> {
+    let pattern = typeof item === 'string' ? item : item?.pattern;
+
+    const existing = getConfig().excludePatterns;
+
+    if (!pattern) {
+        if (existing.length === 0) {
+            vscode.window.showInformationMessage('Code Line Counter: 当前没有排除规则');
+            return;
+        }
+
+        pattern = await vscode.window.showQuickPick(existing, {
+            title: '移除排除规则',
+            placeHolder: '选择要移除的排除规则'
+        });
+
+        if (!pattern) {
+            return;
+        }
+    }
+
+    await updateExcludePatterns(existing.filter(p => p !== pattern));
+}
+
+/**
  * 创建防抖后的统计函数
  */
 function createDebouncedCount(): (...args: unknown[]) => void {
@@ -132,6 +216,26 @@ export function activate(context: vscode.ExtensionContext): void {
     // 初始化树视图数据提供者
     treeDataProvider = new StatsTreeDataProvider();
     createTreeView(context, treeDataProvider);
+
+    // 初始化「排除规则」视图
+    excludeProvider = new ExcludePatternsTreeDataProvider();
+    createExcludePatternsView(context, excludeProvider);
+
+    // 注册命令：添加排除规则
+    const addExcludeDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.addExcludePattern',
+        addExcludePattern
+    );
+    disposables.push(addExcludeDisposable);
+    context.subscriptions.push(addExcludeDisposable);
+
+    // 注册命令：移除排除规则
+    const removeExcludeDisposable = vscode.commands.registerCommand(
+        'codeLineCounter.removeExcludePattern',
+        removeExcludePattern
+    );
+    disposables.push(removeExcludeDisposable);
+    context.subscriptions.push(removeExcludeDisposable);
 
     // 注册命令：刷新统计
     const refreshDisposable = vscode.commands.registerCommand(
@@ -173,6 +277,10 @@ export function activate(context: vscode.ExtensionContext): void {
         console.log('Code Line Counter: 配置已变更');
         // 重新创建防抖函数（可能延迟时间变了）
         debouncedCount = createDebouncedCount();
+        // 排除规则可能变化，刷新列表
+        if (excludeProvider) {
+            excludeProvider.refresh();
+        }
         // 重新统计
         performCount();
     });
